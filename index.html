@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Enzyme Kinetics Interactive</title>
+    <style>
+        :root {
+            --bg-color: #ffffff;
+            --text-color: #222;
+            --accent-red: #d00000;
+            --axis-color: #000000;
+            --grid-color: #f2f2f2;
+            --card-shadow: 0 4px 12px rgba(0,0,0,0.08);
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #fafafa;
+            color: var(--text-color);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px 10px;
+            margin: 0;
+            min-height: 100vh;
+        }
+
+        h3 {
+            margin: 0 0 20px 0;
+            text-align: center;
+            font-weight: 600;
+            font-size: 1.1rem;
+            color: #333;
+        }
+
+        .interactive-card {
+            background-color: var(--bg-color);
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: var(--card-shadow);
+            max-width: 450px;
+            width: 100%;
+            box-sizing: border-box;
+        }
+
+        .controls-wrapper {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            margin-bottom: 20px;
+            border-bottom: 1px solid #eee;
+            padding-bottom: 15px;
+        }
+
+        .control-group {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .control-label {
+            font-size: 0.8rem;
+            font-weight: 700;
+            color: #444;
+            margin-bottom: 5px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        select {
+            padding: 10px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            background: #fff;
+            font-size: 0.9rem;
+            color: #333;
+            width: 100%;
+            cursor: pointer;
+        }
+
+        .graph-wrapper {
+            position: relative;
+            width: 100%;
+            /* 1.2 aspect ratio roughly */
+            padding-top: 80%; 
+            margin-bottom: 10px;
+        }
+
+        .canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Labels */
+        .axis-label {
+            position: absolute;
+            font-size: 0.8rem;
+            font-weight: 700;
+            color: #000;
+            white-space: nowrap;
+            background: rgba(255,255,255,0.8);
+            padding: 2px 4px;
+            pointer-events: none;
+        }
+
+        #y-label {
+            top: 0;
+            left: 20px;
+            /* Horizontal text as requested */
+            transform: translateY(-50%); 
+            text-align: left;
+        }
+
+        #x-label {
+            bottom: 10px;
+            right: 0;
+            text-align: right;
+        }
+
+        /* Explanation Overlay */
+        .explanation-overlay {
+            position: absolute;
+            bottom: 40px;
+            right: 10px;
+            width: 55%;
+            background-color: rgba(255, 255, 255, 0.95);
+            border: 1px solid #eee;
+            border-radius: 4px;
+            padding: 10px;
+            font-size: 0.75rem;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+            z-index: 10;
+        }
+
+        .explanation-overlay ul {
+            padding-left: 15px;
+            margin: 0;
+            list-style-type: disc;
+        }
+
+        .explanation-overlay li {
+            margin-bottom: 6px;
+            line-height: 1.3;
+            color: #000;
+        }
+
+        .watermark {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 2rem;
+            font-weight: bold;
+            color: rgba(0, 0, 0, 0.03);
+            pointer-events: none;
+            z-index: 0;
+        }
+
+    </style>
+</head>
+<body>
+
+    <div class="interactive-card">
+        <h3>Enzyme - graphs of enzyme kinetics</h3>
+
+        <div class="controls-wrapper">
+            <div class="control-group">
+                <div class="control-label">y axis (dependent variable)</div>
+                <select id="y-axis" onchange="updateInteractive()">
+                    <option value="rate">Rate of Reaction</option>
+                    <option value="sub_conc">Substrate Concentration</option>
+                    <option value="prod_conc">Product Concentration</option>
+                    <option value="vol_prod">Volume of Product</option>
+                </select>
+            </div>
+
+            <div class="control-group">
+                <div class="control-label">x axis (independent variable)</div>
+                <select id="x-axis" onchange="updateInteractive()">
+                    <option value="time">Time</option>
+                    <option value="sub_conc">Substrate Concentration</option>
+                    <option value="enz_conc">Enzyme Concentration</option>
+                    <option value="ph">pH</option>
+                    <option value="temp">Temperature</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="graph-wrapper">
+            <div class="watermark">AI@RI</div>
+            
+            <div class="canvas-container">
+                <canvas id="graphCanvas"></canvas>
+            </div>
+
+            <div id="y-label" class="axis-label">Rate</div>
+            <div id="x-label" class="axis-label">Time</div>
+
+            <div class="explanation-overlay" id="explanation-box">
+                <!-- Text Injected Here -->
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('graphCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Logical dimension for drawing (scaled by CSS)
+        const logicalWidth = 400;
+        const logicalHeight = 320;
+        canvas.width = logicalWidth;
+        canvas.height = logicalHeight;
+
+        // Margins for axes
+        const margin = { top: 30, right: 30, bottom: 30, left: 40 };
+        const graphW = logicalWidth - margin.left - margin.right;
+        const graphH = logicalHeight - margin.top - margin.bottom;
+
+        function updateInteractive() {
+            const yVar = document.getElementById('y-axis').value;
+            const xVar = document.getElementById('x-axis').value;
+
+            // Update Labels
+            document.getElementById('y-label').textContent = getLabel(yVar);
+            document.getElementById('x-label').textContent = getLabel(xVar);
+
+            // Clear
+            ctx.clearRect(0, 0, logicalWidth, logicalHeight);
+
+            // 1. Draw Grid
+            drawGrid();
+
+            // 2. Draw Watermark
+            ctx.save();
+            ctx.translate(logicalWidth/2, logicalHeight/2);
+            ctx.rotate(-Math.PI/6);
+            ctx.font = "bold 40px Arial";
+            ctx.fillStyle = "rgba(150, 150, 150, 0.1)";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText("AI@RI", 0, 0);
+            ctx.restore();
+
+            // 3. Draw Graph Line (Behind Axes)
+            const valid = drawCurve(xVar, yVar);
+
+            // 4. Draw Axes (On top of graph line)
+            drawAxes();
+
+            // 5. Update Text
+            updateExplanation(xVar, yVar, valid);
+        }
+
+        function getLabel(val) {
+            const map = {
+                "rate": "Rate of Reaction",
+                "sub_conc": "[Substrate]",
+                "prod_conc": "[Product]",
+                "vol_prod": "Vol. Product",
+                "ph": "pH",
+                "temp": "Temperature / °C",
+                "time": "Time",
+                "enz_conc": "[Enzyme]"
+            };
+            return map[val] || val;
+        }
+
+        function drawGrid() {
+            ctx.beginPath();
+            ctx.strokeStyle = "#f0f0f0";
+            ctx.lineWidth = 1;
+
+            // 10 intervals
+            for (let i = 0; i <= 10; i++) {
+                // X lines
+                let x = margin.left + (graphW * i / 10);
+                ctx.moveTo(x, margin.top);
+                ctx.lineTo(x, logicalHeight - margin.bottom);
+
+                // Y lines
+                let y = margin.top + (graphH * i / 10);
+                ctx.moveTo(margin.left, y);
+                ctx.lineTo(logicalWidth - margin.right, y);
+            }
+            ctx.stroke();
+        }
+
+        function drawAxes() {
+            ctx.beginPath();
+            ctx.strokeStyle = "#000000";
+            ctx.lineWidth = 1.5;
+            ctx.lineCap = "round";
+
+            // Y Axis (Vertical)
+            ctx.moveTo(margin.left, logicalHeight - margin.bottom);
+            ctx.lineTo(margin.left, margin.top);
+            // Y Arrow
+            ctx.moveTo(margin.left - 4, margin.top + 6);
+            ctx.lineTo(margin.left, margin.top);
+            ctx.lineTo(margin.left + 4, margin.top + 6);
+
+            // X Axis (Horizontal)
+            ctx.moveTo(margin.left, logicalHeight - margin.bottom);
+            ctx.lineTo(logicalWidth - margin.right, logicalHeight - margin.bottom);
+            // X Arrow
+            ctx.moveTo(logicalWidth - margin.right - 6, logicalHeight - margin.bottom - 4);
+            ctx.lineTo(logicalWidth - margin.right, logicalHeight - margin.bottom);
+            ctx.lineTo(logicalWidth - margin.right - 6, logicalHeight - margin.bottom + 4);
+
+            ctx.stroke();
+        }
+
+        function drawCurve(xVar, yVar) {
+            ctx.beginPath();
+            ctx.strokeStyle = "#d00000"; // Red
+            ctx.lineWidth = 4; // Thick
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+
+            let valid = true;
+            const steps = 200; // Smoother curves
+
+            for (let i = 0; i <= steps; i++) {
+                let xNorm = i / steps; 
+                let yNorm = 0;
+
+                // --- BIOLOGICAL LOGIC ---
+
+                if (yVar === 'rate' && xVar === 'sub_conc') {
+                    // Michaelis-Menten
+                    yNorm = (1.05 * xNorm) / (0.15 + xNorm); 
+                }
+                else if (yVar === 'rate' && xVar === 'enz_conc') {
+                    // Linear
+                    yNorm = xNorm; 
+                }
+                else if (yVar === 'rate' && xVar === 'temp') {
+                    // Smooth Skewed Bell
+                    // Rise is e^x, fall is sharper
+                    if (xNorm > 0.85) yNorm = 0.02; // near zero
+                    else {
+                        // Custom bell function: x^a * (1-x)^b
+                        // Adjusted to look like bio temp curve
+                        let val = Math.sin(xNorm * 3.5); // Sine wave base
+                        // dampen the left side
+                        if (xNorm < 0.6) val = Math.pow(xNorm/0.6, 2);
+                        // drop sharp on right
+                        if (xNorm >= 0.6) val = 1 - Math.pow((xNorm-0.6)/0.25, 2) * 5;
+                        
+                        // Let's use Gaussian for smoothness
+                        let optimum = 0.65;
+                        if(xNorm <= optimum) {
+                            yNorm = Math.exp(-8 * Math.pow(xNorm - optimum, 2));
+                        } else {
+                            yNorm = Math.exp(-40 * Math.pow(xNorm - optimum, 2));
+                        }
+                    }
+                }
+                else if (yVar === 'rate' && xVar === 'ph') {
+                    // Symmetric Bell
+                    yNorm = Math.exp(-25 * Math.pow(xNorm - 0.5, 2));
+                }
+                else if ((yVar === 'vol_prod' || yVar === 'prod_conc') && xVar === 'time') {
+                    // Progress
+                    yNorm = 1 - Math.exp(-6 * xNorm);
+                }
+                else if (yVar === 'sub_conc' && xVar === 'time') {
+                    // Decay
+                    yNorm = Math.exp(-6 * xNorm);
+                }
+                else {
+                    valid = false;
+                }
+
+                // Clamp and Scale
+                if (yNorm > 1) yNorm = 1;
+                if (yNorm < 0) yNorm = 0;
+
+                let px = margin.left + (xNorm * graphW);
+                let py = (logicalHeight - margin.bottom) - (yNorm * graphH * 0.9);
+
+                if (i === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+            }
+
+            if (valid) ctx.stroke();
+            return valid;
+        }
+
+        function updateExplanation(x, y, valid) {
+            const box = document.getElementById('explanation-box');
+            let html = "";
+
+            if (!valid) {
+                box.style.display = 'none'; // Hide if invalid
+                return;
+            }
+            box.style.display = 'block';
+
+            if (y === 'rate' && x === 'sub_conc') {
+                html = `
+                <ul>
+                    <li>Low [S]: [S] limiting factor; rate proportional to [S] (1st order).</li>
+                    <li>High [S]: active sites saturated; 0 order reaction.</li>
+                    <li>Max. rate of reaction reached; [Enzyme] limiting.</li>
+                </ul>`;
+            } else if (y === 'rate' && x === 'enz_conc') {
+                html = `
+                <ul>
+                    <li>Excess substrate: rate proportional to [Enzyme].</li>
+                    <li>More active sites increase frequency of effective collisions.</li>
+                    <li>More enzyme-substrate complexes formed per unit time.</li>
+                </ul>`;
+            } else if (y === 'rate' && x === 'temp') {
+                html = `
+                <ul>
+                    <li>Temp &uarr; : Kinetic energy &uarr; ; frequency of effective collisions &uarr;.</li>
+                    <li>Beyond optimum: high kinetic energy disrupts hydrogen/ionic/covalent bonds/hydrophobic interactions causing denaturation.</li>
+                    <li>Secondary/tertiary/quaternary structure altered; active site changes conformation, substrate no longer complementary.</li>
+                </ul>`;
+            } else if (y === 'rate' && x === 'ph') {
+                html = `
+                <ul>
+                    <li>Optimum pH: max. rate of reaction.</li>
+                    <li>Extreme pH: alters charges on R groups in active site/substrate.</li>
+                    <li>Ionic/hydrogen bonds disrupted -> denaturation; active site conformation changes.</li>
+                </ul>`;
+            } else if ((y === 'vol_prod' || y === 'prod_conc') && x === 'time') {
+                html = `
+                <ul>
+                    <li>Gradient at t=0: initial rate; [S] highest.</li>
+                    <li>Gradient decreases: [S] decreases; [S] limiting factor.</li>
+                    <li>Plateau: reaction complete or equilibrium reached.</li>
+                </ul>`;
+            } else if (y === 'sub_conc' && x === 'time') {
+                html = `
+                <ul>
+                    <li>[S] decreases exponentially over time.</li>
+                    <li>Frequency of effective collisions decreases.</li>
+                    <li>Gradient (rate) decreases over time.</li>
+                </ul>`;
+            }
+
+            box.innerHTML = html;
+        }
+
+        // Init
+        updateInteractive();
+    </script>
+</body>
+</html>
